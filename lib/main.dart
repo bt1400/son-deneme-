@@ -2266,7 +2266,7 @@ class _MusteriState extends State<MusteriTab> {
                   width: double.infinity,
                   child: FilledButton.tonalIcon(
                     icon: const Icon(Icons.payments),
-                    label: Text('"$cat" adına tahsilat al (borca göre dağıt)'),
+                    label: Text('"$cat" adına tahsilat al (en eski işten başlayarak dağıt)'),
                     onPressed: () => katTahsilat(c, cat!),
                   ),
                 ),
@@ -4579,14 +4579,39 @@ Future<void> katTahsilat(BuildContext c, String cat) async {
     if (c.mounted) msg(c, 'Tutar kategorinin toplam borcunu (${tl(tot)}) aşıyor.');
     return;
   }
-  final parts = <MapEntry<CStat, double>>[];
-  var given = 0.0;
-  for (var i = 0; i < list.length; i++) {
-    final s = list[i];
-    final share = i == list.length - 1 ? double.parse((amt - given).toStringAsFixed(2)) : double.parse((amt * s.kalan / tot).toStringAsFixed(2));
-    given += share;
-    if (share > 0) parts.add(MapEntry(s, share));
+  // En eski ödenmemiş işten başlayarak dağıt (FIFO): önce her müşterinin ödenmemiş iş kalemlerini çıkar
+  final chunks = <({String tarih, CStat s, double tutar})>[];
+  for (final s in list) {
+    final jobs = S.isler.where((r) => norm(r['musteri'] ?? '') == norm(s.name) && borc(r) > 0).toList()..sort(cmpDate);
+    var rem = s.alinan;
+    for (final r in jobs) {
+      final b = borc(r);
+      if (rem >= b - 0.005) {
+        rem -= b;
+        continue;
+      }
+      chunks.add((tarih: r['tarih'] ?? '', s: s, tutar: b - rem));
+      rem = 0;
+    }
   }
+  chunks.sort((a, b) {
+    final d = a.tarih.compareTo(b.tarih);
+    return d != 0 ? d : a.s.name.compareTo(b.s.name);
+  });
+  final partMap = <CStat, double>{};
+  final firstDate = <CStat, String>{};
+  var left = amt;
+  for (final ch in chunks) {
+    if (left <= 0.004) break;
+    final take = left < ch.tutar ? left : ch.tutar;
+    partMap[ch.s] = (partMap[ch.s] ?? 0) + take;
+    firstDate.putIfAbsent(ch.s, () => ch.tarih);
+    left -= take;
+  }
+  final parts = <MapEntry<CStat, double>>[
+    for (final e in partMap.entries)
+      if (double.parse(e.value.toStringAsFixed(2)) > 0) MapEntry(e.key, double.parse(e.value.toStringAsFixed(2)))
+  ];
   if (!c.mounted) return;
   final ok = await showDialog<bool>(
       context: c,
@@ -4595,12 +4620,12 @@ Future<void> katTahsilat(BuildContext c, String cat) async {
             content: SizedBox(
               width: double.maxFinite,
               child: ListView(shrinkWrap: true, children: [
-                const Text('Her müşterinin kalan borcuna oranla:', style: TextStyle(color: grey, fontSize: 12.5)),
+                const Text('En eski ödenmemiş işten başlayarak dağıtılır:', style: TextStyle(color: grey, fontSize: 12.5)),
                 const SizedBox(height: 6),
                 for (final p in parts)
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 3),
-                    child: Row(children: [Expanded(child: Text(p.key.name)), Text(tl(p.value), style: const TextStyle(fontWeight: FontWeight.w700))]),
+                    child: Row(children: [Expanded(child: Text((firstDate[p.key] ?? '').isEmpty ? p.key.name : '${p.key.name} (${dshow(firstDate[p.key])} işinden)')), Text(tl(p.value), style: const TextStyle(fontWeight: FontWeight.w700))]),
                   ),
               ]),
             ),
