@@ -861,7 +861,7 @@ class AyDrop extends StatelessWidget {
   const AyDrop({super.key});
 
   static List<int> yillar() {
-    final y = <int>{DateTime.now().year, ayF.yil};
+    final y = <int>{DateTime.now().year, ayF.yil, for (var i = 2026; i <= 2035; i++) i};
     for (final l in [S.isler, S.giderler, S.mazot]) {
       for (final r in l) {
         final v = yr(r);
@@ -869,7 +869,7 @@ class AyDrop extends StatelessWidget {
       }
     }
     y.remove(0);
-    return y.toList()..sort((a, b) => b.compareTo(a));
+    return y.toList()..sort((a, b) => a.compareTo(b));
   }
 
   Widget _box(Widget child) => Container(
@@ -4150,6 +4150,58 @@ Future<void> markDetail(BuildContext c, R p, String iso) async {
   S.commit();
 }
 
+const List<Fld> personFl = [Fld('ad', 'Adı Soyadı'), Fld('gorev', 'Görevi (örn. operatör, şoför)'), Fld('tel', 'Telefon (ops.)'), Fld('ucret', 'Günlük ücret ₺ (hakediş için, ops.)', 'n')];
+
+Future<void> personelSil(BuildContext c, R p) async {
+  final ok = await showDialog<bool>(
+      context: c,
+      builder: (x) => AlertDialog(
+            title: Text('"${p['ad'] ?? ''}" silinsin mi?'),
+            content: const Text('Bu kişinin puantaj işaretleri ve avansları da silinir.'),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(x, false), child: const Text('Vazgeç')),
+              FilledButton(style: FilledButton.styleFrom(backgroundColor: red), onPressed: () => Navigator.pop(x, true), child: const Text('Sil')),
+            ],
+          ));
+  if (ok != true) return;
+  final id = p['id'] ?? '';
+  final idx = S.personel.indexOf(p);
+  final marks = S.puantaj.where((m) => m['pid'] == id).toList();
+  final avs = S.avans.where((a) => a['pid'] == id).toList();
+  final msgr = ScaffoldMessenger.of(c);
+  S.personel.remove(p);
+  S.puantaj.removeWhere((m) => m['pid'] == id);
+  S.avans.removeWhere((a) => a['pid'] == id);
+  S.commit();
+  msgr.showSnackBar(SnackBar(
+      content: Text('"${p['ad'] ?? ''}" silindi'),
+      duration: const Duration(seconds: 6),
+      action: SnackBarAction(
+          label: 'GERİ AL',
+          onPressed: () {
+            S.personel.insert(idx < 0 || idx > S.personel.length ? S.personel.length : idx, p);
+            S.puantaj.addAll(marks);
+            S.avans.addAll(avs);
+            S.commit();
+          })));
+}
+
+Widget personMenu(BuildContext c, R p) => PopupMenuButton<String>(
+      tooltip: 'Düzenle / sil',
+      icon: const Icon(Icons.more_vert, color: grey),
+      onSelected: (v) {
+        if (v == 'e') {
+          editRec(c, S.personel, 'personel', personFl, rec: p);
+        } else {
+          personelSil(c, p);
+        }
+      },
+      itemBuilder: (_) => const [
+        PopupMenuItem(value: 'e', child: Text('Düzenle')),
+        PopupMenuItem(value: 's', child: Text('Sil', style: TextStyle(color: red))),
+      ],
+    );
+
 Future<void> markSheet(BuildContext c, R p, String iso) {
   final cur = S.markOf(p['id']!, iso);
   final d = DateTime.parse(iso);
@@ -4318,6 +4370,7 @@ class _PuanState extends State<PuantajTab> {
           ]),
         ),
         turPill(t),
+        personMenu(c, p),
       ]),
     );
   }
@@ -4333,6 +4386,7 @@ class _PuanState extends State<PuantajTab> {
           const SizedBox(width: 12),
           Expanded(child: Text(p['ad'] ?? '', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15))),
           two('${f2(a.calisan)} gün', uc > 0 ? 'hakediş ${tl(a.odenen * uc)}' : 'çalışılan'),
+          personMenu(c, p),
         ]),
         const SizedBox(height: 8),
         Wrap(spacing: 6, runSpacing: 4, children: [
@@ -4381,7 +4435,8 @@ class _PersonState extends State<PersonPage> {
         ];
         return Scaffold(
           appBar: AppBar(title: Text(p['ad'] ?? '', overflow: TextOverflow.ellipsis), actions: [
-            IconButton(icon: const Icon(Icons.edit_outlined), tooltip: 'Düzenle / sil', onPressed: () => editRec(c, S.personel, 'personel', const [Fld('ad', 'Adı Soyadı'), Fld('gorev', 'Görevi'), Fld('tel', 'Telefon'), Fld('ucret', 'Günlük ücret ₺', 'n')], rec: p)),
+            IconButton(icon: const Icon(Icons.edit_outlined), tooltip: 'Düzenle', onPressed: () => editRec(c, S.personel, 'personel', personFl, rec: p)),
+            IconButton(icon: const Icon(Icons.delete_outline, color: Colors.white), tooltip: 'Sil', onPressed: () => personelSil(c, p)),
             IconButton(icon: const Icon(Icons.ios_share), onPressed: () => exportSheet(c, 'Puantaj - ${p['ad']}', (s, sel) => repPuantaj(ay.year, ay.month, p['ad']))),
           ]),
           body: ListView(padding: const EdgeInsets.all(12), children: [
