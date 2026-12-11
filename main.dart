@@ -182,6 +182,8 @@ class Store extends ChangeNotifier {
   late File _f;
   Map<String, CStat>? _cs;
   List<CStat>? _top;
+  int _topY = -1;
+  Map<String, double> _topAmt = {};
 
   // ---- İş fotoğrafları / kârlılık / puantaj ----
   List<R> isFoto = [], personel = [], puantaj = [], puanTur = [];
@@ -460,10 +462,26 @@ class Store extends ChangeNotifier {
     return _cs = m;
   }
 
+  // En büyük 5 müşteri: seçili yılın (ayF.yil; 0 = tüm yıllar) iş tutarına göre
   List<CStat> get top5 {
-    if (_top != null) return _top!;
-    final l = cust.values.where((s) => s.yil > 0).toList()..sort((a, b) => b.yil.compareTo(a.yil));
+    final y = ayF.yil;
+    if (_top != null && _topY == y) return _top!;
+    _topY = y;
+    _topAmt = {};
+    for (final r in isler) {
+      if (y != 0 && yr(r) != y) continue;
+      final b = borc(r);
+      if (b <= 0) continue;
+      final k = norm(r['musteri'] ?? '');
+      _topAmt[k] = (_topAmt[k] ?? 0) + b;
+    }
+    final l = cust.values.where((s) => (_topAmt[norm(s.name)] ?? 0) > 0).toList()..sort((a, b) => (_topAmt[norm(b.name)] ?? 0).compareTo(_topAmt[norm(a.name)] ?? 0));
     return _top = l.take(5).toList();
+  }
+
+  double topTutar(CStat s) {
+    top5;
+    return _topAmt[norm(s.name)] ?? 0;
   }
 
   int rank(String name) => top5.indexWhere((s) => norm(s.name) == norm(name));
@@ -1613,9 +1631,9 @@ Rep repMusteri(int scope, [String? kat]) {
     foot: ['TOPLAM', '', l.fold<int>(0, (a, s) => a + s.n), l.fold<double>(0.0, (a, s) => a + s.borc), l.fold<double>(0.0, (a, s) => a + s.alinan), l.fold<double>(0.0, (a, s) => a + s.kalan), '', ''],
     money: {3, 4, 5},
     extra: [
-      Rep('Is detayi', ['Müşteri', 'Tarih', 'Makina', 'Miktar', 'Birim ücret', 'Borç', 'Alınan'],
-          [for (final r in det) [r['musteri'] ?? '', dshow(r['tarih']), r['makina'] ?? '', r['miktar'] ?? '', toD(r['ucret']), borc(r), toD(r['alinan'])]],
-          sub: 'Tüm iş ve tahsilat kayıtları', money: {4, 5, 6})
+      Rep('Is detayi', ['Müşteri', 'Tarih', 'Makina', 'Miktar', 'Birim ücret', 'Toplam ücret', 'KDV', 'Borç', 'Alınan'],
+          [for (final r in det) [r['musteri'] ?? '', dshow(r['tarih']), r['makina'] ?? '', r['miktar'] ?? '', toD(r['ucret']), borcNet(r), kdvTutar(r), borc(r), toD(r['alinan'])]],
+          sub: 'Tüm iş ve tahsilat kayıtları', money: {4, 5, 6, 7, 8})
     ],
   );
 }
@@ -1701,13 +1719,13 @@ Rep repEkstre(String name) {
   final rows = <List<Object>>[];
   for (final r in l) {
     bak += borc(r) - toD(r['alinan']);
-    rows.add([dshow(r['tarih']), r['makina'] ?? '', r['miktar'] ?? '', toD(r['ucret']), kdvTutar(r), borc(r), toD(r['alinan']), bak]);
+    rows.add([dshow(r['tarih']), r['makina'] ?? '', r['miktar'] ?? '', toD(r['ucret']), borcNet(r), kdvTutar(r), borc(r), toD(r['alinan']), bak]);
   }
   final s = S.cust[norm(name)];
-  return Rep('Ekstre - $name', ['Tarih', 'Makina', 'Miktar', 'Birim ücret', 'KDV', 'Borç', 'Alınan', 'Bakiye'], rows,
+  return Rep('Ekstre - $name', ['Tarih', 'Makina', 'Miktar', 'Birim ücret', 'Toplam ücret', 'KDV', 'Borç', 'Alınan', 'Bakiye'], rows,
       sub: 'Durum: ${durumAd[s?.durum ?? 'yok']} · Kalan: ${tl(s?.kalan ?? 0, 'TL')} · ${dshow(todayIso())}',
-      foot: ['TOPLAM', '', '', '', l.fold<double>(0.0, (a, r) => a + kdvTutar(r)), s?.borc ?? 0, s?.alinan ?? 0, s?.kalan ?? 0],
-      money: {3, 4, 5, 6, 7});
+      foot: ['TOPLAM', '', '', '', l.fold<double>(0.0, (a, r) => a + borcNet(r)), l.fold<double>(0.0, (a, r) => a + kdvTutar(r)), s?.borc ?? 0, s?.alinan ?? 0, s?.kalan ?? 0],
+      money: {3, 4, 5, 6, 7, 8});
 }
 
 // ============================ GRUPLAMA ALTYAPISI ============================
@@ -2274,7 +2292,7 @@ class _MusteriState extends State<MusteriTab> {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-      listenable: S,
+      listenable: Listenable.merge([S, ayF]),
       builder: (c, _) {
         final every = S.cust.values.toList();
         final all = every.where((s) => cat == null || (S.mCat(s.name).isEmpty ? '__none' : S.mCat(s.name)) == cat).toList();
@@ -2283,7 +2301,7 @@ class _MusteriState extends State<MusteriTab> {
         final l = (k.isNotEmpty ? all.where((s) => norm(s.name).contains(k)) : (seg == 'hepsi' ? all : all.where((s) => s.durum == seg))).toList();
         l.sort((a, b) => seg == 'tam' && k.isEmpty ? b.borc.compareTo(a.borc) : b.kalan.compareTo(a.kalan));
         final segs = ['hepsi', 'hic', 'kismen', 'tam', if (every.any((s) => s.durum == 'yok')) 'yok'];
-        final y = S.year;
+        final y = ayF.yil == 0 ? 'tüm' : '${ayF.yil}';
         final noCat = every.where((s) => S.mCat(s.name).isEmpty).toList();
         final realCat = cat != null && cat != '__none';
         return Scaffold(
@@ -2338,7 +2356,7 @@ class _MusteriState extends State<MusteriTab> {
               child: Row(children: [
                 const Icon(Icons.star, size: 14, color: gold),
                 const SizedBox(width: 4),
-                Expanded(child: Text('Altın çerçeve: $y yılında en çok iş yapılan 5 müşteri', style: const TextStyle(fontSize: 12, color: grey))),
+                Expanded(child: Text(y == 'tüm' ? 'Altın çerçeve: tüm yıllarda en çok iş yapılan 5 müşteri' : 'Altın çerçeve: $y yılında en çok iş yapılan 5 müşteri', style: const TextStyle(fontSize: 12, color: grey))),
               ]),
             ),
             Expanded(
@@ -2945,7 +2963,7 @@ class OzetTab extends StatelessWidget {
                   Text(tl(s.kalan), style: const TextStyle(fontWeight: FontWeight.w700, color: red)),
                 ]),
               ),
-            secTitle('${S.year} yılının en büyük 5 müşterisi'),
+            secTitle(ayF.yil == 0 ? 'Tüm yılların en büyük 5 müşterisi' : '${ayF.yil} yılının en büyük 5 müşterisi'),
             for (var i = 0; i < S.top5.length; i++)
               Box(
                 color: goldBg,
@@ -2957,7 +2975,7 @@ class OzetTab extends StatelessWidget {
                   Pill('★ ${i + 1}', gold),
                   const SizedBox(width: 10),
                   Expanded(child: Text(S.top5[i].name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600))),
-                  Text(tl(S.top5[i].yil), style: const TextStyle(fontWeight: FontWeight.w700)),
+                  Text(tl(S.topTutar(S.top5[i])), style: const TextStyle(fontWeight: FontWeight.w700)),
                 ]),
               ),
             secTitle('Makina analizi'),
