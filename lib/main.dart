@@ -87,6 +87,7 @@ String nowHm() {
 }
 
 String todayIso() => DateTime.now().toIso8601String().substring(0, 10);
+int yr(R r) => int.tryParse((r['tarih'] ?? '').length >= 4 ? r['tarih']!.substring(0, 4) : '') ?? 0;
 int mon(R r) => int.tryParse((r['tarih'] ?? '').length >= 7 ? r['tarih']!.substring(5, 7) : '') ?? 0;
 double borcNet(R r) => qty(r['miktar'] ?? '') * toD(r['ucret']); // KDV hariç
 double kdvTutar(R r) => r['kdv'] == '1' ? borcNet(r) * toD(r['kdv_oran']) / 100 : 0; // KDV tutarı
@@ -386,7 +387,12 @@ class Store extends ChangeNotifier {
     if (k.isNotEmpty && !makinalar.any((x) => norm(x) == norm(k))) makinalar.add(k);
   }
 
-  List<R> byMonth(List<R> l, int m) => m == 0 ? l : l.where((r) => mon(r) == m).toList();
+  // Seçili yıl (ayF.yil) ve ay ile süzer; ay 0 = tüm aylar, yıl 0 = tüm yıllar
+  List<R> byMonth(List<R> l, int m) {
+    final y = ayF.yil;
+    if (m == 0 && y == 0) return l;
+    return l.where((r) => (m == 0 || mon(r) == m) && (y == 0 || yr(r) == y)).toList();
+  }
 
   double get avgPrice {
     double t = 0, l = 0;
@@ -556,7 +562,17 @@ String docsDir = '';
 String fp(String? p) => (p == null || p.isEmpty) ? '' : '$docsDir/fotolar/${p.split(RegExp(r'[\\/]')).last}';
 
 final S = Store();
-final ayF = ValueNotifier<int>(0);
+class AyNotifier extends ValueNotifier<int> {
+  AyNotifier(super.value);
+  int? _yil; // null: otomatik (verisi olan en güncel yıl), 0: tüm yıllar
+  int get yil => _yil ?? (int.tryParse(S.year) ?? DateTime.now().year);
+  set yil(int v) {
+    _yil = v;
+    notifyListeners();
+  }
+}
+
+final ayF = AyNotifier(0);
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -843,23 +859,51 @@ Widget agePill(CStat s) {
 
 class AyDrop extends StatelessWidget {
   const AyDrop({super.key});
+
+  static List<int> yillar() {
+    final y = <int>{DateTime.now().year, ayF.yil};
+    for (final l in [S.isler, S.giderler, S.mazot]) {
+      for (final r in l) {
+        final v = yr(r);
+        if (v > 2000) y.add(v);
+      }
+    }
+    y.remove(0);
+    return y.toList()..sort((a, b) => b.compareTo(a));
+  }
+
+  Widget _box(Widget child) => Container(
+        margin: const EdgeInsets.only(right: 8),
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(12)),
+        child: DropdownButtonHideUnderline(child: child),
+      );
+
   @override
   Widget build(BuildContext context) => ValueListenableBuilder<int>(
       valueListenable: ayF,
-      builder: (_, v, __) => Container(
-            margin: const EdgeInsets.only(right: 12),
-            padding: const EdgeInsets.symmetric(horizontal: 12),
-            decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(12)),
-            child: DropdownButtonHideUnderline(
-              child: DropdownButton<int>(
+      builder: (_, v, __) => Row(mainAxisSize: MainAxisSize.min, children: [
+            _box(DropdownButton<int>(
+              dropdownColor: Colors.white,
+              value: ayF.yil,
+              style: const TextStyle(color: Colors.black87, fontSize: 14, fontWeight: FontWeight.w600),
+              items: [
+                const DropdownMenuItem(value: 0, child: Text('Tüm yıllar')),
+                for (final y in yillar()) DropdownMenuItem(value: y, child: Text('$y')),
+              ],
+              onChanged: (x) => ayF.yil = x ?? 0,
+            )),
+            Padding(
+              padding: const EdgeInsets.only(right: 4),
+              child: _box(DropdownButton<int>(
                 dropdownColor: Colors.white,
                 value: v,
                 style: const TextStyle(color: Colors.black87, fontSize: 14, fontWeight: FontWeight.w600),
                 items: [for (var i = 0; i < aylar.length; i++) DropdownMenuItem(value: i, child: Text(aylar[i]))],
                 onChanged: (x) => ayF.value = x ?? 0,
-              ),
+              )),
             ),
-          ));
+          ]));
 }
 
 Future<String?> pickKey(BuildContext c, String title, List<String> opts, String? cur) {
@@ -2656,8 +2700,9 @@ class OzetTab extends StatelessWidget {
   const OzetTab({super.key});
 
   Widget _chart() {
-    final b = List.generate(12, (i) => sum(S.isler.where((r) => mon(r) == i + 1 && (r['tarih'] ?? '').startsWith(S.year)), borc));
-    final g = List.generate(12, (i) => sum(S.giderler.where((r) => mon(r) == i + 1 && (r['tarih'] ?? '').startsWith(S.year)), (r) => toD(r['tutar'])));
+    final yy = ayF.yil == 0 ? S.year : '${ayF.yil}';
+    final b = List.generate(12, (i) => sum(S.isler.where((r) => mon(r) == i + 1 && (r['tarih'] ?? '').startsWith(yy)), borc));
+    final g = List.generate(12, (i) => sum(S.giderler.where((r) => mon(r) == i + 1 && (r['tarih'] ?? '').startsWith(yy)), (r) => toD(r['tutar'])));
     final mx = [...b, ...g].fold(0.0, (a, v) => v > a ? v : a);
     Widget bar(double v, Color c) => Container(width: 8, height: mx == 0 ? 0 : 100 * v / mx, decoration: BoxDecoration(color: c, borderRadius: const BorderRadius.vertical(top: Radius.circular(3))));
     return Box(
@@ -2680,6 +2725,45 @@ class OzetTab extends StatelessWidget {
               ]),
             ),
         ]),
+      ]),
+    );
+  }
+
+  // Aylık tahsilat: seçili yılda her ay müşterilerden alınan para (yıl = Tüm yıllar ise veri olan aylar)
+  Widget _tahsilatAylik(BuildContext c) {
+    final map = tahsilatAylik();
+    final keys = map.keys.toList()..sort();
+    final mx = map.values.fold(0.0, (a, v) => v > a ? v : a);
+    final tot = map.values.fold(0.0, (a, v) => a + v);
+    if (keys.isEmpty) return const Box(child: Text('Bu dönemde tahsilat kaydı yok.', style: TextStyle(color: grey)));
+    return Box(
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        for (final k in keys)
+          InkWell(
+            onTap: (map[k] ?? 0) > 0 ? () => tahsilatAyDetay(c, k) : null,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 5),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Row(children: [
+                  Expanded(child: Text('${aylar[int.parse(k.substring(5, 7))]} ${k.substring(0, 4)}', style: TextStyle(fontWeight: FontWeight.w600, color: (map[k] ?? 0) > 0 ? null : grey))),
+                  Text(tl(map[k] ?? 0), style: TextStyle(fontWeight: FontWeight.w700, color: (map[k] ?? 0) > 0 ? green : grey)),
+                  if ((map[k] ?? 0) > 0) const Icon(Icons.chevron_right, size: 16, color: grey),
+                ]),
+                const SizedBox(height: 3),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(3),
+                  child: LinearProgressIndicator(value: mx == 0 ? 0.0 : (map[k] ?? 0.0) / mx, minHeight: 5, color: green, backgroundColor: const Color(0xFFE8ECEF)),
+                ),
+              ]),
+            ),
+          ),
+        const Divider(),
+        Row(children: [
+          const Expanded(child: Text('TOPLAM', style: TextStyle(fontWeight: FontWeight.w800))),
+          Text(tl(tot), style: const TextStyle(fontWeight: FontWeight.w800, color: green)),
+        ]),
+        const SizedBox(height: 4),
+        const Text('Bir aya dokununca hangi müşteriden ne kadar alındığı görünür.', style: TextStyle(fontSize: 11.5, color: grey)),
       ]),
     );
   }
@@ -2806,6 +2890,8 @@ class OzetTab extends StatelessWidget {
             ),
             secTitle('Aylık görünüm'),
             _chart(),
+            secTitle('Aylık tahsilat (müşterilerden alınan)'),
+            _tahsilatAylik(c),
             secTitle('Alacak yaşlandırma'),
             agingCard(),
             secTitle('En çok borçlu 5 müşteri'),
@@ -5273,6 +5359,68 @@ Future<void> teklifHazirla(BuildContext c) async {
   await pdfCikti(c, rep, 'teklif_${todayIso()}');
 }
 
+// ---------------- Aylık tahsilat (müşterilerden alınan para) ----------------
+// Anahtar 'yyyy-mm'. Yıl seçiliyse o yılın 12 ayı (0 olanlar dahil), Tüm yıllar ise sadece veri olan aylar.
+Map<String, double> tahsilatAylik() {
+  final y = ayF.yil;
+  final m = <String, double>{};
+  if (y != 0) {
+    for (var i = 1; i <= 12; i++) {
+      m['$y-${i.toString().padLeft(2, '0')}'] = 0;
+    }
+  }
+  for (final r in S.isler) {
+    final a = toD(r['alinan']);
+    final t = r['tarih'] ?? '';
+    if (a <= 0 || t.length < 7) continue;
+    if (y != 0 && !t.startsWith('$y')) continue;
+    final k = t.substring(0, 7);
+    m[k] = (m[k] ?? 0) + a;
+  }
+  return m;
+}
+
+void tahsilatAyDetay(BuildContext c, String key) {
+  final m = <String, double>{}, ad = <String, String>{};
+  for (final r in S.isler) {
+    final a = toD(r['alinan']);
+    final t = r['tarih'] ?? '';
+    if (a <= 0 || !t.startsWith(key)) continue;
+    final n = (r['musteri'] ?? '').trim().isEmpty ? 'Belirsiz' : r['musteri']!.trim();
+    final k = norm(n);
+    ad.putIfAbsent(k, () => n);
+    m[k] = (m[k] ?? 0) + a;
+  }
+  final l = m.entries.toList()..sort((a, b) => b.value.compareTo(a.value));
+  final tot = l.fold<double>(0.0, (a, e) => a + e.value);
+  showDialog(
+      context: c,
+      builder: (x) => AlertDialog(
+            title: Text('${aylar[int.parse(key.substring(5, 7))]} ${key.substring(0, 4)} tahsilatları'),
+            content: SizedBox(
+              width: double.maxFinite,
+              child: ListView(shrinkWrap: true, children: [
+                for (final e in l)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 3),
+                    child: Row(children: [Expanded(child: Text(ad[e.key] ?? e.key)), Text(tl(e.value), style: const TextStyle(fontWeight: FontWeight.w700))]),
+                  ),
+                const Divider(),
+                Row(children: [const Expanded(child: Text('TOPLAM', style: TextStyle(fontWeight: FontWeight.w800))), Text(tl(tot), style: const TextStyle(fontWeight: FontWeight.w800, color: green))]),
+              ]),
+            ),
+            actions: [TextButton(onPressed: () => Navigator.pop(x), child: const Text('Kapat'))],
+          ));
+}
+
+Rep repTahsilatAylik() {
+  final map = tahsilatAylik();
+  final keys = map.keys.toList()..sort();
+  final tot = map.values.fold<double>(0.0, (a, v) => a + v);
+  return Rep('Aylık Tahsilat', ['Ay', 'Müşterilerden alınan'], [for (final k in keys) ['${aylar[int.parse(k.substring(5, 7))]} ${k.substring(0, 4)}', map[k]!]],
+      sub: ayF.yil == 0 ? 'Tüm yıllar' : '${ayF.yil} yılı', foot: ['TOPLAM', tot], money: {1});
+}
+
 // ---------------- Aylık yönetim özeti ----------------
 Map<String, double> _met(int m) {
   final js = S.byMonth(S.isler, m);
@@ -5296,7 +5444,7 @@ Rep repAylik(int m) {
     ['${S.alacakGun} günü geçen alacak', S.gecAlacak.fold<double>(0.0, (a, s) => a + s.kalan), '', ''],
   ];
   return Rep('Aylık Yönetim Özeti', ['Gösterge', aylar[m], m > 1 ? aylar[m - 1] : 'Önceki', 'Değişim'], rows,
-      sub: '${aylar[m]} · ${dshow(todayIso())} tarihli özet', money: {1, 2}, extra: [repMakina(m), repMusteri(1), repGider(m)]);
+      sub: '${aylar[m]} · ${dshow(todayIso())} tarihli özet', money: {1, 2}, extra: [repTahsilatAylik(), repMakina(m), repMusteri(1), repGider(m)]);
 }
 
 List<Fld> avansFl() => const [Fld('tarih', 'Tarih', 'd'), Fld('tutar', 'Avans tutarı (₺)', 'n'), Fld('not', 'Not', 'm')];
