@@ -1165,8 +1165,6 @@ List<Fld> isFl() => [
       const Fld('santiye', 'Şantiye / adres (ops.)'),
       const Fld('malzeme', 'Malzeme (ops.)', 'p', ['Toprak', 'Moloz', 'Kum', 'Mil', 'Taş', 'Hafriyat', 'Asfalt', 'Diğer']),
       const Fld('m3', 'Miktar m³ (ops.)', 'n'),
-      const Fld('irsaliye', 'İrsaliye / fiş no (ops.)'),
-      const Fld('konum', 'Konum (ops.) – düğmeyle al', 'g'),
       const Fld('aciklama', 'Açıklama', 'm'),
     ];
 List<Fld> tahsilatFl() => const [Fld('tarih', 'Tarih', 'd'), Fld('alinan', 'Tahsil edilen tutar (₺)', 'n'), Fld('aciklama', 'Açıklama', 'm')];
@@ -2768,6 +2766,43 @@ class OzetTab extends StatelessWidget {
     );
   }
 
+  // KDV özeti: seçili yılda her ay işlere eklenen KDV tutarı; Tüm yıllar seçiliyse yıl toplamları da görünür
+  Widget _kdvAylik() {
+    final map = kdvAylik();
+    final keys = map.keys.toList()..sort();
+    final tot = map.values.fold(0.0, (a, v) => a + v);
+    if (tot <= 0) return const Box(child: Text('Bu dönemde KDV\'li iş kaydı yok. İş eklerken "KDV ekle" seçilirse burada görünür.', style: TextStyle(color: grey)));
+    final yearly = <String, double>{};
+    for (final k in keys) {
+      yearly[k.substring(0, 4)] = (yearly[k.substring(0, 4)] ?? 0) + (map[k] ?? 0);
+    }
+    return Box(
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        for (final k in keys)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: Row(children: [
+              Expanded(child: Text('${aylar[int.parse(k.substring(5, 7))]} ${k.substring(0, 4)}', style: TextStyle(fontWeight: FontWeight.w600, color: (map[k] ?? 0) > 0 ? null : grey))),
+              Text(tl(map[k] ?? 0), style: TextStyle(fontWeight: FontWeight.w700, color: (map[k] ?? 0) > 0 ? orange : grey)),
+            ]),
+          ),
+        const Divider(),
+        if (ayF.yil == 0)
+          for (final e in (yearly.entries.toList()..sort((a, b) => a.key.compareTo(b.key))))
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 2),
+              child: Row(children: [Expanded(child: Text('${e.key} yılı toplam KDV', style: const TextStyle(fontWeight: FontWeight.w700))), Text(tl(e.value), style: const TextStyle(fontWeight: FontWeight.w700, color: orange))]),
+            ),
+        Row(children: [
+          Expanded(child: Text(ayF.yil == 0 ? 'GENEL TOPLAM KDV' : '${ayF.yil} YILI TOPLAM KDV', style: const TextStyle(fontWeight: FontWeight.w800))),
+          Text(tl(tot), style: const TextStyle(fontWeight: FontWeight.w800, color: orange)),
+        ]),
+        const SizedBox(height: 4),
+        const Text('İşe eklenen KDV tutarıdır (iş tarihine göre aylara dağılır). Gider faturalarınızdaki KDV bu rakama dahil değildir.', style: TextStyle(fontSize: 11.5, color: grey)),
+      ]),
+    );
+  }
+
   @override
   Widget build(BuildContext context) => ListenableBuilder(
       listenable: Listenable.merge([S, ayF]),
@@ -2892,6 +2927,8 @@ class OzetTab extends StatelessWidget {
             _chart(),
             secTitle('Aylık tahsilat (müşterilerden alınan)'),
             _tahsilatAylik(c),
+            secTitle('KDV tutarı (aylık / yıllık)'),
+            _kdvAylik(),
             secTitle('Alacak yaşlandırma'),
             agingCard(),
             secTitle('En çok borçlu 5 müşteri'),
@@ -5435,6 +5472,34 @@ Map<String, double> tahsilatAylik() {
   return m;
 }
 
+// KDV: her ay işlere eklenen KDV tutarı (anahtar 'yyyy-mm')
+Map<String, double> kdvAylik() {
+  final y = ayF.yil;
+  final m = <String, double>{};
+  if (y != 0) {
+    for (var i = 1; i <= 12; i++) {
+      m['$y-${i.toString().padLeft(2, '0')}'] = 0;
+    }
+  }
+  for (final r in S.isler) {
+    final k = kdvTutar(r);
+    final t = r['tarih'] ?? '';
+    if (k <= 0 || t.length < 7) continue;
+    if (y != 0 && !t.startsWith('$y')) continue;
+    final key = t.substring(0, 7);
+    m[key] = (m[key] ?? 0) + k;
+  }
+  return m;
+}
+
+Rep repKdvAylik() {
+  final map = kdvAylik();
+  final keys = map.keys.toList()..sort();
+  final tot = map.values.fold<double>(0.0, (a, v) => a + v);
+  return Rep('Aylık KDV', ['Ay', 'KDV tutarı'], [for (final k in keys) ['${aylar[int.parse(k.substring(5, 7))]} ${k.substring(0, 4)}', map[k]!]],
+      sub: ayF.yil == 0 ? 'Tüm yıllar' : '${ayF.yil} yılı', foot: ['TOPLAM', tot], money: {1});
+}
+
 void tahsilatAyDetay(BuildContext c, String key) {
   final m = <String, double>{}, ad = <String, String>{};
   for (final r in S.isler) {
@@ -5499,7 +5564,7 @@ Rep repAylik(int m) {
     ['${S.alacakGun} günü geçen alacak', S.gecAlacak.fold<double>(0.0, (a, s) => a + s.kalan), '', ''],
   ];
   return Rep('Aylık Yönetim Özeti', ['Gösterge', aylar[m], m > 1 ? aylar[m - 1] : 'Önceki', 'Değişim'], rows,
-      sub: '${aylar[m]} · ${dshow(todayIso())} tarihli özet', money: {1, 2}, extra: [repTahsilatAylik(), repMakina(m), repMusteri(1), repGider(m)]);
+      sub: '${aylar[m]} · ${dshow(todayIso())} tarihli özet', money: {1, 2}, extra: [repTahsilatAylik(), repKdvAylik(), repMakina(m), repMusteri(1), repGider(m)]);
 }
 
 List<Fld> avansFl() => const [Fld('tarih', 'Tarih', 'd'), Fld('tutar', 'Avans tutarı (₺)', 'n'), Fld('not', 'Not', 'm')];
