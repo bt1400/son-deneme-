@@ -5,14 +5,10 @@ jobs:
   win:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v5
-            - uses: actions/checkout@v4
-      - name: unzip kur
+      - uses: actions/checkout@v4
+      - name: unzip kur (Flutter kurulumu icin gerekli)
         shell: pwsh
         run: choco install unzip -y --no-progress
-      - uses: subosito/flutter-action@v2
-        with:
-          channel: stable
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
