@@ -5,10 +5,11 @@ jobs:
   win:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
+          cache: false
       - name: 1) Windows surumu (dosyadan yukleme + YAZDIRMA)
         id: wfull
         continue-on-error: true
